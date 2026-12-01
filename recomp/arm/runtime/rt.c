@@ -51,7 +51,11 @@ void rt_svc(uint32_t off) {
   if (g_r[7] == 0xF0002u) { g_r[0] = 0; return; }        // __ARM_NR_cacheflush: nothing to flush
   fprintf(stderr, "svc (system call) at %x, r7=%x\n", off, g_r[7]); dump_regs(); abort();
 }
-void rt_missing_import(const char *name) { fprintf(stderr, "unimplemented import: %s\n", name); dump_regs(); abort(); }
+void rt_missing_import(const char *name) {
+  fprintf(stderr, "[boot] unimplemented import: %s\n", name);
+  fflush(stderr);
+  g_r[0] = 0;
+}
 void rt_trace_hit(uint32_t fn) {
   fprintf(stderr, "[trace] F_%X r0=%x r1=%x r2=%x r3=%x lr=%x  recent:", fn, g_r[0], g_r[1], g_r[2], g_r[3], g_r[14] - B);
   for (uint32_t k = 24; k > 1; k--) fprintf(stderr, " %x", rt_ring[(rt_ring_i - k) & 255]);

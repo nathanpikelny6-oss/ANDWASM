@@ -184,3 +184,13 @@ void imp_pthread_attr_getstack(void) { W32(ARG(1), g_r[13] - (GUEST_STACK - 4096
 void imp_pthread_getattr_np(void) { memset(ARGP(1), 0, 24); RET(0); }
 void imp_sched_yield(void) { sched_yield(); RET(0); }
 void imp_gettid(void) { RET(self_id); }
+
+// bionic pthread_rwlock_t is bigger than a mutex word. Static constructors only need init to succeed;
+// treat the lock as uncontended so IL2CPP's startup rwlock does not abort.
+void imp_pthread_rwlock_init(void) { if (ARG(0)) memset(ARGP(0), 0, 40); RET(0); }
+void imp_pthread_rwlock_destroy(void) { RET(0); }
+void imp_pthread_rwlock_rdlock(void) { RET(0); }
+void imp_pthread_rwlock_wrlock(void) { RET(0); }
+void imp_pthread_rwlock_unlock(void) { RET(0); }
+void imp_pthread_rwlock_tryrdlock(void) { RET(0); }
+void imp_pthread_rwlock_trywrlock(void) { RET(0); }
