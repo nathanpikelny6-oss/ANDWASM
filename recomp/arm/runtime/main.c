@@ -25,6 +25,39 @@ uint8_t *jni_array_data(uint32_t a);
 int web_width = 1280, web_height = 720;   // landscape default when the page has no size yet
 static uint32_t env, renderer;
 
+static uint32_t native(const char *name);
+static int ustep;
+static void unity_tick(void) {
+  if (ustep == 0) {
+    LOGI("[boot] unity: calling JNI_OnLoad\n");
+    ustep = 1;
+    return;
+  }
+  if (ustep == 1) {
+    uint32_t onload = native("JNI_OnLoad");
+    if (onload) LOGI("[boot] unity: JNI_OnLoad -> %x\n", rt_call(onload, 2, jni_vm(), 0));
+    else LOGI("[boot] unity: no JNI_OnLoad export\n");
+    ustep = 2;
+    return;
+  }
+  static const char *player[] = {
+    "Java_com_unity3d_player_UnityPlayer_nativeInit",
+    "Java_com_unity3d_player_UnityPlayer_nativeRender",
+    "Java_com_unity3d_player_NativeLoader_load",
+    "UnityMain",
+  };
+  int found = 0;
+  for (unsigned i = 0; i < sizeof player / sizeof *player; i++)
+    if (rt_export(player[i])) { LOGI("[boot] unity: export %s\n", player[i]); found = 1; }
+  if (!found)
+    LOGI("[boot] unity: no UnityPlayer entry in this image. libunity.so and libmain.so are not linked, so there is no frame callback.\n");
+  else
+    LOGI("[boot] unity: player export found; native frame loop is not wired yet.\n");
+#ifdef __EMSCRIPTEN__
+  emscripten_cancel_main_loop();
+#endif
+}
+
 static int unity_cfg(void) {
   char p[512]; snprintf(p, sizeof p, "%s/andwasm.cfg", rt_fs_root());
   FILE *f = fopen(p, "r"); if (!f) return 0;
@@ -159,28 +192,18 @@ int main(int argc, char **argv) {
   if (getenv("SELFTEST")) { void rt_selftest(void), rt_selftest_zip(void), rt_selftest_calls(void); rt_selftest(); rt_selftest_zip(); rt_selftest_calls(); if (getenv("SELFTEST_CALLS")) return 0; }
   env = jni_env();
   int unity = unity_cfg();
-  if (unity) LOGI("[boot] unity: engine=unity in andwasm.cfg\n");
+  if (unity) {
+    LOGI("[boot] unity: engine=unity. This image does not include libunity.so; checking JNI_OnLoad next.\n");
+#if defined(__EMSCRIPTEN__) && !defined(NODE_BUILD)
+    emscripten_set_main_loop(unity_tick, 0, 0);
+    return 0;
+#else
+    unity_tick();
+    return 0;
+#endif
+  }
   uint32_t onload = native("JNI_OnLoad");
   if (onload) LOGI("[boot] JNI_OnLoad -> %x\n", rt_call(onload, 2, jni_vm(), 0));
-  if (unity) {
-    static const char *player[] = {
-      "Java_com_unity3d_player_UnityPlayer_nativeInit",
-      "Java_com_unity3d_player_UnityPlayer_nativeRender",
-      "Java_com_unity3d_player_NativeLoader_load",
-      "UnityMain",
-    };
-    int found = 0;
-    for (unsigned i = 0; i < sizeof player / sizeof *player; i++)
-      if (rt_export(player[i])) { LOGI("[boot] unity: export %s\n", player[i]); found = 1; }
-    if (!found)
-      LOGI("[boot] unity: no UnityPlayer entry in this image. libunity.so and libmain.so are not linked yet, so there is no frame callback.\n");
-    else
-      LOGI("[boot] unity: player export found; native frame loop is not wired yet.\n");
-#if defined(__EMSCRIPTEN__) && !defined(NODE_BUILD)
-    emscripten_set_main_loop(frame, 0, 0);   // frame() no-ops without nativeRender; keeps the page responsive
-#endif
-    return 0;
-  }
 
   uint32_t helper = jni_class("org/cocos2dx/lib/Cocos2dxHelper");
   uint32_t activity = jni_object("org/buildbox/player/BBRuntimeActivity");
