@@ -4,6 +4,7 @@
 #include "rt.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <dirent.h>
 #include <unistd.h>
@@ -12,8 +13,9 @@
 #include <emscripten/html5.h>
 #endif
 
-#define LOGI(...) fprintf(stderr, __VA_ARGS__)
+#define LOGI(...) do { fprintf(stderr, __VA_ARGS__); fflush(stderr); } while (0)
 int rt_load(const uint8_t *image, uint32_t len);
+const char *rt_fs_root(void);
 void rt_run_init_array(void);
 uint32_t rt_new_guest_stack(uint32_t size);
 uint32_t jni_env(void), jni_vm(void), jni_str(const char *), jni_class(const char *), jni_object(const char *);
@@ -22,6 +24,16 @@ uint8_t *jni_array_data(uint32_t a);
 
 int web_width = 1280, web_height = 720;   // landscape default when the page has no size yet
 static uint32_t env, renderer;
+
+static int unity_cfg(void) {
+  char p[512]; snprintf(p, sizeof p, "%s/andwasm.cfg", rt_fs_root());
+  FILE *f = fopen(p, "r"); if (!f) return 0;
+  char line[256]; int yes = 0;
+  while (fgets(line, sizeof line, f))
+    if (!strncmp(line, "engine=unity", 12)) yes = 1;
+  fclose(f);
+  return yes;
+}
 
 static uint32_t native(const char *name) {
   uint32_t a = rt_export(name);
@@ -93,6 +105,7 @@ static void frame(void) {
   }
   deliver_touches();
   deliver_keys();
+  if (!f_render) return;   // no Cocos2dxRenderer.nativeRender (Unity and other engines)
   rt_call(f_render, 2, env, renderer);
   if (++game_frames == 1) LOGI("[boot] first frame rendered\n");
 }
@@ -145,8 +158,29 @@ int main(int argc, char **argv) {
   LOGI("[boot] constructors done\n");
   if (getenv("SELFTEST")) { void rt_selftest(void), rt_selftest_zip(void), rt_selftest_calls(void); rt_selftest(); rt_selftest_zip(); rt_selftest_calls(); if (getenv("SELFTEST_CALLS")) return 0; }
   env = jni_env();
+  int unity = unity_cfg();
+  if (unity) LOGI("[boot] unity: engine=unity in andwasm.cfg\n");
   uint32_t onload = native("JNI_OnLoad");
   if (onload) LOGI("[boot] JNI_OnLoad -> %x\n", rt_call(onload, 2, jni_vm(), 0));
+  if (unity) {
+    static const char *player[] = {
+      "Java_com_unity3d_player_UnityPlayer_nativeInit",
+      "Java_com_unity3d_player_UnityPlayer_nativeRender",
+      "Java_com_unity3d_player_NativeLoader_load",
+      "UnityMain",
+    };
+    int found = 0;
+    for (unsigned i = 0; i < sizeof player / sizeof *player; i++)
+      if (rt_export(player[i])) { LOGI("[boot] unity: export %s\n", player[i]); found = 1; }
+    if (!found)
+      LOGI("[boot] unity: no UnityPlayer entry in this image. libunity.so and libmain.so are not linked yet, so there is no frame callback.\n");
+    else
+      LOGI("[boot] unity: player export found; native frame loop is not wired yet.\n");
+#if defined(__EMSCRIPTEN__) && !defined(NODE_BUILD)
+    emscripten_set_main_loop(frame, 0, 0);   // frame() no-ops without nativeRender; keeps the page responsive
+#endif
+    return 0;
+  }
 
   uint32_t helper = jni_class("org/cocos2dx/lib/Cocos2dxHelper");
   uint32_t activity = jni_object("org/buildbox/player/BBRuntimeActivity");

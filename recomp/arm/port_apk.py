@@ -131,14 +131,34 @@ def main():
     libname = os.path.splitext(os.path.basename(lib))[0]
     cache = os.path.join(ROOT, "build", f"lib-{digest}")
     buildbox = libname == "libBBRuntime"
-    print(f"game {name}: library {os.path.basename(lib)} ({digest}){' [Buildbox]' if buildbox else ''}")
+    unity_libs = []
+    # Unity IL2CPP ships libil2cpp.so + libunity.so + libmain.so. The lifter still images one .so
+    # (the largest). Record the engine so the boot harness does not drive Cocos2dxRenderer.
+    base_dir = os.path.join(work, "base", "lib", "armeabi-v7a")
+    if os.path.isdir(base_dir):
+        have = set(os.listdir(base_dir))
+        if {"libil2cpp.so", "libunity.so", "libmain.so"} <= have:
+            unity_libs = ["libil2cpp.so", "libunity.so", "libmain.so"]
+    unity = bool(unity_libs)
+    print(f"game {name}: library {os.path.basename(lib)} ({digest})"
+          f"{' [Buildbox]' if buildbox else ''}{' [Unity IL2CPP]' if unity else ''}")
+    if unity:
+        print("unity: image is only " + os.path.basename(lib) +
+              "; libunity.so and libmain.so are not linked into it yet")
 
     cfg = os.path.join(games, "andwasm.cfg")
     os.makedirs(games, exist_ok=True)
     if buildbox:
         print("data.pkg password:", "found" if buildbox_cfg(dex, cfg) else "not found")
     else:
-        open(cfg, "w").write("# no engine-specific constants\n")
+        with open(cfg, "w") as f:
+            f.write("# engine profile written by port_apk.py\n")
+            if unity:
+                f.write("engine=unity\n")
+                for so in unity_libs:
+                    f.write(f"unity_lib={so}\n")
+            else:
+                f.write("# no engine-specific constants\n")
     # package name (split bundles name the base APK after the package)
     pkgname = os.path.splitext(os.path.basename(base_apk))[0]
     if "." in pkgname and not pkgname.startswith("base"):

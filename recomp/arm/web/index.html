@@ -20,7 +20,7 @@
   var Module = {
     canvas,
     print: (t) => console.log(t),
-    printErr: (t) => { console.log(t); const L = (window.__andwasmLog = window.__andwasmLog || []); if (L.length < 50000) L.push(t); if (/first frame/.test(t)) status.textContent = ''; },
+    printErr: (t) => { console.log(t); const L = (window.__andwasmLog = window.__andwasmLog || []); if (L.length < 50000) L.push(t); if (/first frame/.test(t)) status.textContent = ''; else if (/\[boot\]/.test(t)) status.textContent = t; },
     setStatus: (t) => { if (t) status.textContent = t; },
     // ?env=NAME[=value] sets environment variables seen by the runtime (debug switches such as FILE_TRACE).
     preRun: [() => { for (const e of new URLSearchParams(location.search).getAll('env')) { const [k, v] = e.split('='); Module.ENV[k] = v || '1'; } }],

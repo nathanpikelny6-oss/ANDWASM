@@ -5,7 +5,7 @@ Usage: python3 -I recomp/arm/build_arm.py <lib.so> <out_dir> [--name libg]
 Writes: <out>/gen/*.c (lifted functions), funcs.h, table.c (dispatch, relocations, imports),
         <name>.img (flat memory image), report.txt (unsupported instruction census).
 """
-import argparse, bisect, collections, os, sys
+import argparse, bisect, collections, os, re, sys
 from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -177,6 +177,14 @@ def lift_chunk(chunk):
     return "\n\n".join(out), uns, prog.missing
 
 
+# PC is lowered to the address literal (B+0x..), which is not a C lvalue. Misdecoded
+# stores still try to assign it; drop those assignments so the guest image still compiles.
+_PC_ASSIGN = re.compile(r"\(B\+0x[0-9A-Fa-f]+u\)\s*(?:\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<=|>>=|=)\s*[^;]*;")
+
+def scrub_pc_assigns(src):
+    return _PC_ASSIGN.sub("/* pc assign */;", src)
+
+
 def write_if_changed(path, text):
     try:
         if open(path).read() == text:
@@ -195,7 +203,7 @@ def lift_all(a, prog, write=True, only=None):
     with ProcessPoolExecutor(initializer=_init_worker, initargs=(a.so, prog.starts, prog.thumb, prog.split)) as ex:
         for n, (src, uns, miss) in enumerate(ex.map(lift_chunk, chunks)):
             if write:
-                write_if_changed(f"{a.out}/gen/f{n:03d}.c", '#include "rt.h"\n#include "funcs.h"\n\n' + src + "\n")
+                write_if_changed(f"{a.out}/gen/f{n:03d}.c", scrub_pc_assigns('#include "rt.h"\n#include "funcs.h"\n\n' + src + "\n"))
             for ip, mn, why in uns:
                 census[(mn, why)] += 1; examples.setdefault((mn, why), ip)
             missing |= miss

@@ -130,6 +130,11 @@ class FuncLifter:
             e += f"+0x{m.disp & 0xFFFFFFFF:X}u" if m.disp > 0 else f"-0x{(-m.disp) & 0xFFFFFFFF:X}u"
         return f"(uint32_t)({e})"
 
+    @staticmethod
+    def pc_lit(expr):
+        """rget() of PC is an address literal, not an assignable C lvalue."""
+        return expr.startswith("(B+") or expr.startswith("B+")
+
     def wreg(self, i, reg, val):
         n = self.rn(i, reg)
         if n == "pc":
@@ -391,6 +396,8 @@ class FuncLifter:
                 return f"{pre} t2={e}; n=t2>>31; z=t2==0; {self.wreg(i, ops[0].reg, 't2')}"
             return self.wreg(i, ops[0].reg, e)
         if nm == "movt":
+            if self.rn(i, ops[0].reg) == "pc":
+                return ";"  # MOVT pc is not a real write; misdecoded data otherwise emits (B+addr)=
             d = self.rget(i, ops[0].reg)
             return f"{d}=({d}&0xFFFFu)|(0x{ops[1].imm & 0xFFFF:X}u<<16);"
         if nm == "adr":
@@ -442,8 +449,13 @@ class FuncLifter:
                 prod = f"(uint64_t)((int64_t)(int32_t){a}*(int64_t)(int32_t){b})"
             if nm.endswith("lal"):
                 prod = f"({prod}+(((uint64_t){hi}<<32)|{lo}))"
-            s = f"q0={prod}; {lo}=(uint32_t)q0; {hi}=(uint32_t)(q0>>32);"
-            if S: s += f" n=(uint32_t)(q0>>63); z=q0==0;"
+            parts = [f"q0={prod};"]
+            if not self.pc_lit(lo):
+                parts.append(f"{lo}=(uint32_t)q0;")
+            if not self.pc_lit(hi):
+                parts.append(f"{hi}=(uint32_t)(q0>>32);")
+            s = " ".join(parts)
+            if S: s += " n=(uint32_t)(q0>>63); z=q0==0;"
             return s
         if nm in ("smmul", "smmla", "smmls"):
             a, b = self.rget(i, ops[1].reg), self.rget(i, ops[2].reg)
@@ -495,10 +507,14 @@ class FuncLifter:
                 return self.wreg(i, ops[0].reg, f"(({a}>>{lsb})&0x{mask:X}u)")
             return self.wreg(i, ops[0].reg, f"(uint32_t)((int32_t)({a}<<{32 - lsb - w})>>{32 - w})")
         if nm == "bfi":
+            if self.rn(i, ops[0].reg) == "pc":
+                return ";"
             d, a, lsb, w = self.rget(i, ops[0].reg), self.rget(i, ops[1].reg), ops[2].imm, ops[3].imm
             mask = ((1 << w) - 1) << lsb
             return f"{d}=({d}&0x{~mask & 0xFFFFFFFF:X}u)|(({a}<<{lsb})&0x{mask:X}u);"
         if nm == "bfc":
+            if self.rn(i, ops[0].reg) == "pc":
+                return ";"
             d, lsb, w = self.rget(i, ops[0].reg), ops[1].imm, ops[2].imm
             mask = ((1 << w) - 1) << lsb
             return f"{d}&=0x{~mask & 0xFFFFFFFF:X}u;"
@@ -519,7 +535,12 @@ class FuncLifter:
         if nm == "umaal":
             lo, hi = self.rget(i, ops[0].reg), self.rget(i, ops[1].reg)
             a, b = self.rget(i, ops[2].reg), self.rget(i, ops[3].reg)
-            return f"q0=(uint64_t){a}*(uint64_t){b}+(uint64_t){lo}+(uint64_t){hi}; {lo}=(uint32_t)q0; {hi}=(uint32_t)(q0>>32);"
+            parts = [f"q0=(uint64_t){a}*(uint64_t){b}+(uint64_t){lo}+(uint64_t){hi};"]
+            if not self.pc_lit(lo):
+                parts.append(f"{lo}=(uint32_t)q0;")
+            if not self.pc_lit(hi):
+                parts.append(f"{hi}=(uint32_t)(q0>>32);")
+            return " ".join(parts)
 
         # ---- loads / stores ----
         r = self.mem(i, nm, ops)
@@ -631,7 +652,9 @@ class FuncLifter:
             if post:
                 addr = "t1"
                 b = self.rget(i, mo.mem.base)
-                if extra.type == A.ARM_OP_IMM:
+                if basen == "pc":
+                    upd = ""  # post-index writeback to PC is not an lvalue
+                elif extra.type == A.ARM_OP_IMM:
                     off = extra.imm
                     neg = extra.subtracted or off < 0
                     off = abs(off)
@@ -704,7 +727,7 @@ class FuncLifter:
                     if v_ is None: raise Unsupported(f"stm reg {r_}")
                     body.append(f"W32(t1+{4 * n_},{v_});")
             s += " " + " ".join(body)
-            if wb and not (load and base in regs):
+            if wb and not self.pc_lit(base) and not (load and base in regs):
                 s += f" {base}={base}{'+' if mode in ('ia', 'ib') else '-'}{4 * k}u;"
             if pc_load:
                 s += " " + self.jump(i, "t2")
@@ -739,7 +762,7 @@ class FuncLifter:
                 else:
                     s += f" V.w[{num}]=M32(t1+{off});" if load else f" W32(t1+{off},V.w[{num}]);"
                     off += 4
-            if wb:
+            if wb and not self.pc_lit(base):
                 s += f" {base}={base}{'+' if mode == 'ia' else '-'}{size}u;"
             return s
         if nm in ("vld1", "vst1"):
@@ -779,10 +802,11 @@ class FuncLifter:
                 out.append(f"{el}={mm}({addr});" if nm.startswith("vld") else f"{ww}({addr},{el});")
         size = count * nst * (esz // 8)
         extra = ops[-1] if ops[-1].type == A.ARM_OP_REG and not vreg(i.reg_name(ops[-1].reg)) else None
-        if extra is not None:
-            out.append(f"{b}+={self.rget(i, extra.reg)};")
-        elif i.writeback:
-            out.append(f"{b}+={size}u;")
+        if not self.pc_lit(b):
+            if extra is not None:
+                out.append(f"{b}+={self.rget(i, extra.reg)};")
+            elif i.writeback:
+                out.append(f"{b}+={size}u;")
         return " ".join(out)
 
     def vld1(self, i, nm, ops):
@@ -811,10 +835,11 @@ class FuncLifter:
             size = 8 * len(ds)
         b = self.rget(i, mo.mem.base)
         extra = ops[-1] if ops[-1].type == A.ARM_OP_REG and ops[-1] is not mo and not vreg(i.reg_name(ops[-1].reg)) else None
-        if extra is not None:
-            s += f" {b}+={self.rget(i, extra.reg)};"
-        elif i.writeback:
-            s += f" {b}+={size}u;"
+        if not self.pc_lit(b):
+            if extra is not None:
+                s += f" {b}+={self.rget(i, extra.reg)};"
+            elif i.writeback:
+                s += f" {b}+={size}u;"
         return s
 
     # ------------------------------------------------------------------ VFP / NEON
