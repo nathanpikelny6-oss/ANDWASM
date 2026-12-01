@@ -16,6 +16,7 @@
 #define LOGI(...) do { fprintf(stderr, __VA_ARGS__); fflush(stderr); } while (0)
 int rt_load(const uint8_t *image, uint32_t len);
 const char *rt_fs_root(void);
+void rt_run_init_array(void);
 int rt_is_entry(uint32_t addr);
 uint32_t rt_new_guest_stack(uint32_t size);
 uint32_t jni_env(void), jni_vm(void), jni_str(const char *), jni_class(const char *), jni_object(const char *);
