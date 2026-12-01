@@ -262,6 +262,11 @@ void imp___cxa_atexit(void) { RET(0); }
 void imp___aeabi_atexit(void) { RET(0); }
 void imp___cxa_finalize(void) {}
 void imp___gnu_Unwind_Find_exidx(void) { W32(ARG(1), 0); RET(0); }   // no unwind tables: C++ throw ends in terminate
+void imp__Unwind_Resume(void) { LOGI("[boot] _Unwind_Resume\n"); }
+void imp__Unwind_RaiseException(void) { LOGI("[boot] _Unwind_RaiseException\n"); RET(9); }
+void imp__Unwind_DeleteException(void) {}
+void imp__Unwind_VRS_Get(void) { RET(9); }
+void imp___gnu_unwind_frame(void) { RET(9); }
 void imp_dlopen(void) {
   const char *name = ARG(0) ? gs(ARG(0)) : "";
   LOGI("[boot] dlopen %s\n", name);

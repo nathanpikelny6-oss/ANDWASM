@@ -153,6 +153,14 @@ def load(path) -> Image:
     if ia:
         raw = ia.data()
         img.init_array = [v for v in struct.unpack(f"<{len(raw)//4}I", raw) if v not in (0, 0xFFFFFFFF)]
+    # Stripped libraries often drop $t mapping symbols and the Thumb bit on st_value.
+    # A Thumb push at the entry is a reliable signal; decoding those as ARM never returns.
+    for start, (end, thumb) in list(img.funcs.items()):
+        if thumb or img.kind_at(start) == "t":
+            continue
+        b = img.read(start, 2)
+        if len(b) == 2 and (b[1] == 0xB5 or b == b"\x2d\xe9"):
+            img.funcs[start] = (end, True)
     return img
 
 

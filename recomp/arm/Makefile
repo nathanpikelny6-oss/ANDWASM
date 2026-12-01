@@ -17,7 +17,7 @@ RT_SRC   := $(wildcard $(RT)/*.c) $(OUT)/imports_gen.c $(OUT)/table.c $(wildcard
 RT_OBJ   := $(patsubst %.c,$(OUT)/obj/rt_%.o,$(notdir $(RT_SRC)))
 EXPORTS  := -sEXPORTED_FUNCTIONS=_main,_malloc,_free,_web_touch,_web_resize,_web_key -sEXPORTED_RUNTIME_METHODS=FS,ccall,ENV
 LDFLAGS  := -O1 -pthread -mtail-call -sPTHREAD_POOL_SIZE=8 -sMAXIMUM_MEMORY=2GB -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=512MB \
-            -sSTACK_SIZE=8MB -sMAX_WEBGL_VERSION=1 -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0 -lGL $(EXPORTS) --profiling-funcs \
+            -sSTACK_SIZE=8MB -sMAX_WEBGL_VERSION=1 -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0 -lGL $(EXPORTS) \
             --preload-file $(OUT)/$(NAME).img@/$(NAME).img $(if $(ASSETS),--preload-file $(ASSETS)@/assets) $(if $(APK),--preload-file $(APK)@/base.apk) $(if $(CFG),--preload-file $(CFG)@/andwasm.cfg)
 
 all: $(WEB)/index.js
