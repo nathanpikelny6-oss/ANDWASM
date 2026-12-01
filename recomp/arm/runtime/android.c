@@ -18,6 +18,15 @@
 const char *rt_fs_root(void);
 static const char *gs(uint32_t a) { return (const char *)P(a); }
 
+#define MAX_REGN 64
+static struct { char name[96]; uint32_t fn; } regnatives[MAX_REGN];
+static int regnative_count;
+uint32_t unity_registered(const char *name) {
+  for (int i = 0; i < regnative_count; i++)
+    if (name && strstr(regnatives[i].name, name)) return regnatives[i].fn;
+  return 0;
+}
+
 // ------------------------------------------------------------------ Java objects
 // Every jobject handed to the guest is the address of one of these (guest memory == wasm memory).
 enum { K_CLASS = 0x4A430001, K_STRING, K_ARRAY, K_OBJECT, K_METHOD, K_FIELD };
@@ -261,7 +270,19 @@ static void jni_slot(int s) {
     case 173: o = J(ARG(1)); RET(o && ARG(2) < o->len ? ((uint32_t *)o->data)[ARG(2)] : 0); return;
     case 174: o = J(ARG(1)); if (o && ARG(2) < o->len) ((uint32_t *)o->data)[ARG(2)] = ARG(3); return;
     case 219: W32(ARG(1), g_vm); RET(0); return;                        // GetJavaVM
-    case 215: case 216: RET(0); return;                                 // (Un)RegisterNatives
+    case 215: {                                                    // RegisterNatives
+      uint32_t methods = ARG(2), n = ARG(3);
+      LOGI("[boot] RegisterNatives count=%u\n", n);
+      for (uint32_t i = 0; i < n && regnative_count < MAX_REGN; i++) {
+        uint32_t name = M32(methods + i * 12), sig = M32(methods + i * 12 + 4), fn = M32(methods + i * 12 + 8);
+        const char *ns = name ? gs(name) : "";
+        snprintf(regnatives[regnative_count].name, sizeof regnatives[0].name, "%s", ns);
+        regnatives[regnative_count].fn = fn;
+        LOGI("[boot] registered %s %s fn=%x\n", ns, sig ? gs(sig) : "", fn);
+        regnative_count++;
+      }
+      RET(0); return; }
+    case 216: RET(0); return;                                 // UnregisterNatives
     case 217: case 218: RET(0); return;                                 // MonitorEnter/Exit
     case 220: { o = J(ARG(1)); for (uint32_t i = 0; o && i < ARG(3); i++) W16(ARG(4) + 2 * i, (uint8_t)o->str[ARG(2) + i]); return; }
     case 221: { o = J(ARG(1)); if (o) memcpy(ARGP(4), o->str + ARG(2), ARG(3)); return; }

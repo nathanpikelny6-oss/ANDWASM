@@ -144,7 +144,11 @@ _PROG = None
 
 def _init_worker(path, starts, thumb, split):
     global _PROG
-    _PROG = Program(elf_arm.load(path))
+    img = elf_arm.load(path)
+    slide = int(os.environ.get("ANDWASM_SLIDE", "0") or "0")
+    if slide:
+        elf_arm.apply_slide(img, slide)
+    _PROG = Program(img)
     _PROG.starts = starts
     _PROG.thumb = thumb
     _PROG.split = split
@@ -196,14 +200,14 @@ def write_if_changed(path, text):
     return True
 
 
-def lift_all(a, prog, write=True, only=None):
+def lift_all(a, prog, write=True, only=None, chunk_base=0):
     funcs = prog.sorted if only is None else sorted(only)
     chunks = [funcs[i:i + CHUNK] for i in range(0, len(funcs), CHUNK)]
     census = collections.Counter(); examples = {}; missing = set()
     with ProcessPoolExecutor(initializer=_init_worker, initargs=(a.so, prog.starts, prog.thumb, prog.split)) as ex:
         for n, (src, uns, miss) in enumerate(ex.map(lift_chunk, chunks)):
             if write:
-                write_if_changed(f"{a.out}/gen/f{n:03d}.c", scrub_pc_assigns('#include "rt.h"\n#include "funcs.h"\n\n' + src + "\n"))
+                write_if_changed(f"{a.out}/gen/f{chunk_base + n:03d}.c", scrub_pc_assigns('#include "rt.h"\n#include "funcs.h"\n\n' + src + "\n"))
             for ip, mn, why in uns:
                 census[(mn, why)] += 1; examples.setdefault((mn, why), ip)
             missing |= miss
@@ -215,12 +219,20 @@ def main():
     ap.add_argument("so"); ap.add_argument("out"); ap.add_argument("--name", default="libg")
     ap.add_argument("--stub", action="append", default=[], help="SYMBOL=VALUE: replace a function with `return VALUE`")
     ap.add_argument("--wrap", action="append", default=[], help="SYMBOL: call host hook_<addr>() instead (it can call F_<addr>_orig)")
+    ap.add_argument("--slide", type=lambda s: int(s, 0), default=0, help="add this to every guest address")
+    ap.add_argument("--chunk-base", type=int, default=0, help="first gen/fNNN.c index")
+    ap.add_argument("--no-table", action="store_true", help="only lift; do not write img/table.c")
     a = ap.parse_args()
+    if a.slide:
+        os.environ["ANDWASM_SLIDE"] = str(a.slide)
     if a.wrap:
         os.environ["ANDWASM_WRAPS"] = ";".join(a.wrap)
     if a.stub:
         os.environ["ANDWASM_STUBS"] = ";".join(a.stub)   # worker processes read it too
     img = elf_arm.load(a.so)
+    if a.slide:
+        elf_arm.apply_slide(img, a.slide)
+        print(f"[slide] +0x{a.slide:X} size 0x{img.size:X}")
     prog = Program(img)
     prog.missing = set()
     ptrs, inside = prog.add_pointer_functions()
@@ -242,7 +254,10 @@ def main():
             break
         _, _, missing, _ = lift_all(a, prog, write=False, only=new)
     print(f"call-target functions added: {total_added} ({len(prog.split)} split existing functions)")
-    census, examples, missing, nchunks = lift_all(a, prog, write=True)
+    census, examples, missing, nchunks = lift_all(a, prog, write=True, chunk_base=a.chunk_base)
+    if a.no_table:
+        print(f"functions: {len(prog.sorted)}; slide 0x{a.slide:X}; chunks {nchunks} (no table)")
+        return
     for f_ in os.listdir(f"{a.out}/gen"):
         if f_.startswith("f") and f_.endswith(".c") and int(f_[1:-2]) >= nchunks:
             os.remove(f"{a.out}/gen/{f_}")

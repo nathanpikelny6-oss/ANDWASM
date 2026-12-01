@@ -20,11 +20,12 @@ void rt_run_init_array(void);
 int rt_is_entry(uint32_t addr);
 uint32_t rt_new_guest_stack(uint32_t size);
 uint32_t jni_env(void), jni_vm(void), jni_str(const char *), jni_class(const char *), jni_object(const char *);
+uint32_t unity_registered(const char *name);
 uint32_t jni_array(uint32_t n, uint32_t esz, const char *cls);
 uint8_t *jni_array_data(uint32_t a);
 
 int web_width = 1280, web_height = 720;   // landscape default when the page has no size yet
-static uint32_t env, renderer;
+static uint32_t env, renderer, f_render;
 
 static uint32_t native(const char *name);
 static int ustep;
@@ -52,25 +53,37 @@ static void unity_tick(void) {
   }
   if (ustep == 1) {
     if (!env) env = jni_env();
-    uint32_t onload = native("JNI_OnLoad");
-    if (onload) LOGI("[boot] unity: JNI_OnLoad -> %x\n", rt_call(onload, 2, jni_vm(), 0));
-    else LOGI("[boot] unity: no JNI_OnLoad export\n");
+    int calls = 0;
+    for (uint32_t i = 0; i < EXPORT_COUNT; i++) if (!strcmp(EXPORTS[i].name, "JNI_OnLoad")) {
+      uint32_t fn = B + EXPORTS[i].off;
+      LOGI("[boot] unity: JNI_OnLoad at %x\n", EXPORTS[i].off);
+      LOGI("[boot] unity: JNI_OnLoad -> %x\n", rt_call(fn, 2, jni_vm(), 0));
+      calls++;
+    }
+    if (!calls) LOGI("[boot] unity: no JNI_OnLoad export\n");
     ustep = 2;
     return;
   }
-  static const char *player[] = {
-    "Java_com_unity3d_player_UnityPlayer_nativeInit",
-    "Java_com_unity3d_player_UnityPlayer_nativeRender",
-    "Java_com_unity3d_player_NativeLoader_load",
-    "UnityMain",
-  };
-  int found = 0;
-  for (unsigned i = 0; i < sizeof player / sizeof *player; i++)
-    if (rt_export(player[i])) { LOGI("[boot] unity: export %s\n", player[i]); found = 1; }
-  if (!found)
-    LOGI("[boot] unity: no UnityPlayer entry in this image. libunity.so and libmain.so are not linked, so there is no frame callback.\n");
-  else
-    LOGI("[boot] unity: player export found; native frame loop is not wired yet.\n");
+  if (ustep == 2) {
+    uint32_t load = unity_registered("load");
+    if (load) {
+      LOGI("[boot] unity: NativeLoader.load libunity.so\n");
+      rt_call(load, 3, env, jni_object("com/unity3d/player/NativeLoader"), jni_str("libunity.so"));
+      LOGI("[boot] unity: NativeLoader.load libil2cpp.so\n");
+      rt_call(load, 3, env, jni_object("com/unity3d/player/NativeLoader"), jni_str("libil2cpp.so"));
+    } else LOGI("[boot] unity: no registered load() method\n");
+    uint32_t render = unity_registered("nativeRender");
+    uint32_t init = unity_registered("nativeInit");
+    if (init) { LOGI("[boot] unity: calling registered nativeInit\n"); rt_call(init, 2, env, jni_object("com/unity3d/player/UnityPlayer")); }
+    if (render) {
+      LOGI("[boot] unity: registered nativeRender %x\n", render);
+      f_render = render;
+    }
+    if (!render)
+      LOGI("[boot] unity: no UnityPlayer entry in this image. libunity.so and libmain.so are not linked, so there is no frame callback.\n");
+    ustep = 3;
+    return;
+  }
 #ifdef __EMSCRIPTEN__
   emscripten_cancel_main_loop();
 #endif
@@ -146,7 +159,6 @@ static void deliver_touches(void) {
   }
 }
 
-static uint32_t f_render;
 int game_frames;
 static void frame(void) {
   if (resized) {

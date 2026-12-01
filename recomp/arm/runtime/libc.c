@@ -262,7 +262,29 @@ void imp___cxa_atexit(void) { RET(0); }
 void imp___aeabi_atexit(void) { RET(0); }
 void imp___cxa_finalize(void) {}
 void imp___gnu_Unwind_Find_exidx(void) { W32(ARG(1), 0); RET(0); }   // no unwind tables: C++ throw ends in terminate
-void imp_dladdr(void) { RET(0); }
+void imp_dlopen(void) {
+  const char *name = ARG(0) ? gs(ARG(0)) : "";
+  LOGI("[boot] dlopen %s\n", name);
+  RET(name && *name ? 1 : 0);
+}
+void imp_dlsym(void) {
+  const char *name = ARG(1) ? gs(ARG(1)) : "";
+  uint32_t found = 0, n = 0;
+  for (uint32_t i = 0; i < EXPORT_COUNT; i++) if (!strcmp(EXPORTS[i].name, name)) { found = B + EXPORTS[i].off; n++; }
+  /* Two JNI_OnLoad exports: the higher address is libunity, slid above libil2cpp. */
+  if (n > 1) {
+    uint32_t hi = 0;
+    for (uint32_t i = 0; i < EXPORT_COUNT; i++) if (!strcmp(EXPORTS[i].name, name)) {
+      uint32_t a = B + EXPORTS[i].off;
+      if (a > hi) hi = a;
+    }
+    found = hi;
+  }
+  LOGI("[boot] dlsym %s -> %x\n", name, found);
+  RET(found);
+}
+void imp_dlclose(void) { RET(0); }
+void imp_dlerror(void) { RET(0); }
 void imp_eglGetProcAddress(void);
 void imp___system_property_get(void) { W8(ARG(1), 0); RET(0); }
 void imp_sigaction(void) { RET(0); }

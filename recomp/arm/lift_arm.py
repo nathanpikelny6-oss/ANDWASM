@@ -1221,7 +1221,15 @@ class FuncLifter:
                 return f"({uty})({el(src, j)}+{el(src, j + 1)})"
             return emit(pk)
         if nm in ("vtbl", "vtbx"):
-            tab = [vreg(i.reg_name(o.reg)) for o in ops[1:-1] if o.type == A.ARM_OP_REG]
+            tab = []
+            for o in ops[1:-1]:
+                if o.type != A.ARM_OP_REG:
+                    continue
+                vr = vreg(i.reg_name(o.reg))
+                if vr:
+                    tab.append(vr)
+            if not tab:
+                raise Unsupported(nm)
             tds = []
             for k_, n_ in tab:
                 tds += [2 * n_, 2 * n_ + 1] if k_ == "q" else [n_]

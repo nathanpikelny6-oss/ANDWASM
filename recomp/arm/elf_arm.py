@@ -154,3 +154,44 @@ def load(path) -> Image:
         raw = ia.data()
         img.init_array = [v for v in struct.unpack(f"<{len(raw)//4}I", raw) if v not in (0, 0xFFFFFFFF)]
     return img
+
+
+def _slide_ptr(v, slide):
+    """Keep the Thumb bit in bit 0."""
+    if not v:
+        return v
+    return ((v & ~1) + slide) | (v & 1)
+
+
+def apply_slide(img: Image, slide: int) -> Image:
+    """Move every guest address up by `slide` so this ELF can sit beside another image.
+
+    R_ARM_RELATIVE addends live in the loaded bytes, so those words are adjusted too.
+    """
+    if not slide:
+        return img
+    patched = []
+    for va, data, mem in img.segments:
+        patched.append((va + slide, bytearray(data), mem))
+    def poke(addr, val):
+        for va, data, _mem in patched:
+            if va <= addr < va + len(data):
+                struct.pack_into("<I", data, addr - va, val & 0xFFFFFFFF)
+                return
+    for typ, off, _name, _val in img.relocs:
+        if typ == R_ARM_RELATIVE:
+            old = img.u32(off)
+            if old:
+                poke(off + slide, old + slide)
+    img.segments = [(va, bytes(data), mem) for va, data, mem in patched]
+    img.relocs = [(typ, off + slide, name, _slide_ptr(val, slide)) for typ, off, name, val in img.relocs]
+    img.exports = {n: _slide_ptr(v, slide) for n, v in img.exports.items()}
+    img.funcs = {s + slide: ((e + slide) if e else 0, th) for s, (e, th) in img.funcs.items()}
+    img.maps = [(a + slide, k) for a, k in img.maps]
+    img._map_addrs = [a for a, _ in img.maps]
+    img.init_array = [_slide_ptr(v, slide) for v in img.init_array]
+    img.text = (img.text[0] + slide, img.text[1] + slide)
+    img.plt = {a + slide: (n, _slide_ptr(val, slide), off + slide) for a, (n, val, off) in img.plt.items()}
+    img.plt_range = (img.plt_range[0] + slide, img.plt_range[1] + slide)
+    img.size = (img.segments and max(va + mem for va, _d, mem in img.segments) + 0xFFFF) & ~0xFFFF
+    return img
