@@ -224,6 +224,7 @@ void rt_start_watchdog(void) {
 void rt_run_init_array(void) {
   for (uint32_t i = 0; i < INIT_COUNT; i++) {
     if (getenv("INIT_TRACE") || i % 16 == 0) fprintf(stderr, "[init] %u/%u %x\n", i, INIT_COUNT, INIT_ARRAY[i]);
+    fflush(stderr);
     rt_call(B + INIT_ARRAY[i], 0);
   }
 }

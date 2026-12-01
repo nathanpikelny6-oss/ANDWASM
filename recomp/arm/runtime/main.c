@@ -27,13 +27,27 @@ static uint32_t env, renderer;
 
 static uint32_t native(const char *name);
 static int ustep;
+static uint32_t init_i, init_announced;
 static void unity_tick(void) {
+  if (init_i < INIT_COUNT) {
+    if (!init_announced) {
+      LOGI("[boot] unity: constructor %u/%u at %x\n", init_i, INIT_COUNT, INIT_ARRAY[init_i]);
+      init_announced = 1;
+      return;
+    }
+    rt_call(B + INIT_ARRAY[init_i], 0);
+    init_announced = 0;
+    init_i++;
+    if (init_i == INIT_COUNT) LOGI("[boot] unity: constructors done\n");
+    return;
+  }
   if (ustep == 0) {
     LOGI("[boot] unity: calling JNI_OnLoad\n");
     ustep = 1;
     return;
   }
   if (ustep == 1) {
+    if (!env) env = jni_env();
     uint32_t onload = native("JNI_OnLoad");
     if (onload) LOGI("[boot] unity: JNI_OnLoad -> %x\n", rt_call(onload, 2, jni_vm(), 0));
     else LOGI("[boot] unity: no JNI_OnLoad export\n");
@@ -187,21 +201,20 @@ int main(int argc, char **argv) {
 #endif
 
   { void rt_start_watchdog(void); rt_start_watchdog(); }
-  rt_run_init_array();
-  LOGI("[boot] constructors done\n");
   if (getenv("SELFTEST")) { void rt_selftest(void), rt_selftest_zip(void), rt_selftest_calls(void); rt_selftest(); rt_selftest_zip(); rt_selftest_calls(); if (getenv("SELFTEST_CALLS")) return 0; }
-  env = jni_env();
-  int unity = unity_cfg();
-  if (unity) {
-    LOGI("[boot] unity: engine=unity. This image does not include libunity.so; checking JNI_OnLoad next.\n");
+  if (unity_cfg()) {
+    LOGI("[boot] unity: %u constructors, one per frame\n", INIT_COUNT);
 #if defined(__EMSCRIPTEN__) && !defined(NODE_BUILD)
     emscripten_set_main_loop(unity_tick, 0, 0);
     return 0;
 #else
-    unity_tick();
+    for (uint32_t n = 0; n < INIT_COUNT * 2u + 8u; n++) unity_tick();
     return 0;
 #endif
   }
+  rt_run_init_array();
+  LOGI("[boot] constructors done\n");
+  env = jni_env();
   uint32_t onload = native("JNI_OnLoad");
   if (onload) LOGI("[boot] JNI_OnLoad -> %x\n", rt_call(onload, 2, jni_vm(), 0));
 
