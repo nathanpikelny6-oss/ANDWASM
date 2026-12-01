@@ -16,7 +16,7 @@
 #define LOGI(...) do { fprintf(stderr, __VA_ARGS__); fflush(stderr); } while (0)
 int rt_load(const uint8_t *image, uint32_t len);
 const char *rt_fs_root(void);
-void rt_run_init_array(void);
+int rt_is_entry(uint32_t addr);
 uint32_t rt_new_guest_stack(uint32_t size);
 uint32_t jni_env(void), jni_vm(void), jni_str(const char *), jni_class(const char *), jni_object(const char *);
 uint32_t jni_array(uint32_t n, uint32_t esz, const char *cls);
@@ -31,8 +31,11 @@ static uint32_t init_i, init_announced;
 static void unity_tick(void) {
   if (init_i < INIT_COUNT) {
     if (!init_announced) {
-      LOGI("[boot] unity: constructor %u/%u at %x\n", init_i, INIT_COUNT, INIT_ARRAY[init_i]);
+      int entry = rt_is_entry(B + INIT_ARRAY[init_i]);
+      LOGI("[boot] unity: constructor %u/%u at %x%s\n", init_i, INIT_COUNT, INIT_ARRAY[init_i],
+           entry ? "" : " (inside previous function, skip)");
       init_announced = 1;
+      if (!entry) { init_i++; init_announced = 0; }
       return;
     }
     rt_call(B + INIT_ARRAY[init_i], 0);

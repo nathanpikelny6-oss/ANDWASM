@@ -65,6 +65,10 @@ static int find_func(uint32_t off) {
   while (lo < hi) { uint32_t mid = (lo + hi) / 2; if (FUNC_ADDR[mid] < off) lo = mid + 1; else hi = mid; }
   return (lo < FUNC_COUNT && FUNC_ADDR[lo] == off) ? (int)lo : -1;
 }
+int rt_is_entry(uint32_t addr) {
+  uint32_t off = (addr & ~1u) - B;
+  return off < IMAGE_SIZE && find_func(off) >= 0;
+}
 
 void rt_dispatch(uint32_t addr) {
   uint32_t a = addr & ~1u, off = a - B;
